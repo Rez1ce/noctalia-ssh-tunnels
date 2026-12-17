@@ -39,7 +39,7 @@ Profiles include host, ports, username and key path in `profiles.json` (0600) un
 
 Connections run as transient user services, independent of the panel. **Disconnect before disabling or removing the plugin**. Check `systemctl --user list-units 'noctalia-ssh-*.service'`, remove the shortcut, run `noctalia msg plugins disable local/ssh-tunnels`, then remove only the symlink you created. This does not erase your profiles.
 
-## По-русски
+## Russian
 
 Установи плагин командами из раздела Install, затем добавь «SSH-туннели» в быстрые действия Control Center.
 
