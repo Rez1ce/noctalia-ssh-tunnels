@@ -4,7 +4,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
-from plugin import tunnels as t
+import sys
+sys.path.insert(0, str(Path(__file__).parent/'ssh-tunnels'))
+import tunnels as t
 
 
 class Profiles(unittest.TestCase):

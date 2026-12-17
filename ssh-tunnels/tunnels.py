@@ -13,24 +13,46 @@ import tempfile
 from pathlib import Path
 
 
+SCRIPT = Path(__file__).resolve()
+PREFIX = 'noctalia-tunnel-'
+
+
+def translations():
+    folder = SCRIPT.parent/'translations'
+    lang = os.getenv('LC_ALL') or os.getenv('LC_MESSAGES') or os.getenv('LANG', '')
+    locale = re.split('[_.@-]', lang)[0]
+    path = folder/(locale + '.json') if re.fullmatch('[a-z]{2,3}', locale) else None
+    messages = json.loads((folder/'en.json').read_text())
+    if path and path.is_file() and locale != 'en':
+        messages.update(json.loads(path.read_text()))
+    return messages
+
+
+MESSAGES = translations()
+
+
+def tr(key, port=''):
+    return MESSAGES[key].replace('{port}', str(port))
+
+
 def port(s):
     if not re.fullmatch(r'[0-9]{1,5}', s) or not 1 <= int(s) <= 65535:
-        raise ValueError('Порт должен быть числом от 1 до 65535')
+        raise ValueError(tr('bad-port'))
     return str(int(s))
 
 
 def endpoint(value):
     m = re.fullmatch(r'(\[[^]]+\]|[\w][\w.-]*)(?::([^:]*))?', value)
     if not m:
-        raise ValueError('Укажи хост или алиас, например dev:22 или [::1]:22')
+        raise ValueError(tr('bad-host'))
     host, number = m.groups()
     if host.startswith('['):
         try:
             address = ipaddress.IPv6Address(host[1:-1])
         except ValueError:
-            raise ValueError('Проверь IPv6-адрес') from None
+            raise ValueError(tr('bad-ipv6')) from None
         if address.scope_id is not None and not re.fullmatch(r'[A-Za-z0-9_.-]+', address.scope_id):
-            raise ValueError('Проверь зону IPv6-адреса')
+            raise ValueError(tr('bad-zone'))
         host = str(address)
     return host, port(number) if number is not None else None
 
@@ -39,15 +61,15 @@ def profile(host, ports, user, key):
     host, user, key = host.strip(), user.strip(), key.strip()
     endpoint(host)
     if user and not re.fullmatch(r'[\w.][\w.@-]*', user):
-        raise ValueError('Проверь имя пользователя')
+        raise ValueError(tr('bad-user'))
     if any(c in key for c in ('\x00', '\n', '\r', '%', '${')) or key.startswith('-----BEGIN'):
-        raise ValueError('Нужен путь к ключу, а не содержимое')
+        raise ValueError(tr('key-path'))
     pairs = {}
     for item in ports.split(','):
         left, sep, right = item.partition(':')
         local = port(left.strip())
         if local in pairs:
-            raise ValueError('Повторяется локальный порт ' + local)
+            raise ValueError(tr('duplicate-port', local))
         pairs[local] = port(right.strip()) if sep else local
     ports = ', '.join(a if a == b else f'{a}:{b}' for a, b in pairs.items())
     return dict(host=host, ports=ports, user=user, key=key)
@@ -75,10 +97,6 @@ def forwards(p):
     return args
 
 
-PREFIX = 'noctalia-ssh-'
-SCRIPT = Path(__file__).resolve()
-
-
 def states():
     out = sp.check_output(['/usr/bin/systemctl', '--user', 'list-units', '--all',
                            '-o', 'json', PREFIX + '*.service'], timeout=3)
@@ -95,7 +113,7 @@ def load(path):
         return {}
     data = json.loads(path.read_text())
     if not isinstance(data, dict) or not all(re.fullmatch('[a-f0-9]{16}', i) for i in data):
-        raise ValueError('Повреждён список профилей')
+        raise ValueError(tr('bad-data'))
     return {i: profile(**p) for i, p in data.items()}
 
 
@@ -109,7 +127,7 @@ OPTIONS = ('ControlMaster=yes', 'ControlPersist=no', 'ForkAfterAuthentication=no
 
 
 def notify(title, p, reason=''):
-    sp.run(['/usr/bin/notify-send', '-a', 'SSH-туннели', '-i', 'network-vpn', title,
+    sp.run(['/usr/bin/notify-send', '-a', tr('title'), '-i', 'network-vpn', title,
             f"{p['host']} · {p['ports']}\n{reason}".strip()], timeout=4)
 
 
@@ -136,7 +154,7 @@ def connect(p, folder):
         if policy not in (b'yes', b'true', b'ask', b'no', b'false', b'accept-new', b'off'):
             raise ValueError
     except (OSError, sp.SubprocessError, ValueError):
-        notify('Ошибка запуска SSH', p, 'Не удалось определить политику проверки ключа сервера.')
+        notify(tr('launch-error'), p, tr('policy-error'))
         return
     strict = 'yes' if policy in (b'yes', b'true') else 'ask'
     # Ignore all inherited forwards first. Add only the requested listeners over the private mux.
@@ -146,7 +164,7 @@ def connect(p, folder):
             while not control.exists() and not cancel.exists():
                 if master.poll() is not None:
                     if not cancel.exists():
-                        notify('SSH: подключение не удалось', p, 'Проверь адрес, ключ и авторизацию.')
+                        notify(tr('login-error'), p, tr('login-hint'))
                     return
                 time.sleep(.08)
             # Another identity can authenticate after a cancelled askpass prompt.
@@ -156,11 +174,11 @@ def connect(p, folder):
                              '-o', 'ExitOnForwardFailure=yes', *forwards(p), 'localhost'],
                             timeout=5, env=env)
             if result.returncode:
-                notify('SSH: проброс не удался', p, 'Проверь, свободны ли локальные порты.')
+                notify(tr('forward-error'), p, tr('forward-hint'))
                 return
             ready()
             master.wait()
-            notify('SSH-туннель оборван', p)
+            notify(tr('dropped'), p)
         finally:
             if master.poll() is None:
                 master.terminate()
@@ -168,7 +186,7 @@ def connect(p, folder):
 
 def start(path, uid, p):
     if p['key'] and not identity(p).is_file():
-        raise ValueError('Файл ключа не найден')
+        raise ValueError(tr('missing-key'))
     for pair in p['ports'].split(', '):
         local = int(pair.partition(':')[0])
         with socket.socket() as test:
@@ -176,12 +194,30 @@ def start(path, uid, p):
             try:
                 test.bind(('127.0.0.1', local))
             except OSError:
-                raise ValueError(f'Локальный порт {local} занят или недоступен') from None
+                raise ValueError(tr('busy-port', local)) from None
     sp.run(['/usr/bin/systemd-run', '--user', '--quiet', '--no-block', '--collect',
             '--unit=' + unit(uid), '--property=Type=notify', '--property=Restart=no',
-            '--property=TimeoutStartSec=180', '--property=TimeoutStopSec=3',
+            '--property=RuntimeDirectoryMode=0700', '--property=TimeoutStartSec=180', '--property=TimeoutStopSec=3',
             '--property=PartOf=graphical-session.target', '--property=RuntimeDirectory=' + PREFIX + uid,
             '/usr/bin/python3', SCRIPT, path.parent, 'worker', uid], check=True, timeout=3)
+
+
+def attach_prompt(row):
+    folder = PREFIX + row['id']
+    path = Path(os.environ['XDG_RUNTIME_DIR'])/folder/'prompt.json'
+    try:
+        q = json.loads(path.read_text())
+        pid, fd = q['pid'], q['fd']
+        if type(pid) is not int or type(fd) is not int or pid < 1 or fd < 3:
+            return
+        proc = Path('/proc')/str(pid)
+        if (unit(row['id']) in (proc/'cgroup').read_text().strip().split('/')
+                and os.readlink(proc/'fd'/str(fd)).startswith('pipe:[')
+                and re.fullmatch('[0-9a-f]{32}', q['id'])
+                and q['kind'] in ('confirm', 'secret') and isinstance(q['text'], str)):
+            row['prompt'] = dict(q, path=str(path))
+    except (OSError, KeyError, TypeError, ValueError):
+        pass  # The prompt disappears as soon as askpass finishes.
 
 
 def manage(root, action, uid='', *fields):
@@ -192,9 +228,9 @@ def manage(root, action, uid='', *fields):
         active = states() if profiles else {}
         if action != 'list':
             if not (action == 'save' and not uid) and uid not in profiles:
-                raise ValueError('Профиль не найден')
+                raise ValueError(tr('missing-profile'))
             if unit(uid) in active and action != 'stop':
-                raise ValueError('Сначала отключи туннель')
+                raise ValueError(tr('stop-first'))
             if action in ('save', 'delete'):
                 if action == 'save':
                     profiles[uid or secrets.token_hex(8)] = profile(*fields)
@@ -212,8 +248,12 @@ def manage(root, action, uid='', *fields):
                            check=True, timeout=3)
                     active[unit(uid)] = 'deactivating'
             else:
-                raise ValueError('Неизвестная команда')
-        return [dict(p, id=i, state=active.get(unit(i), 'off')) for i, p in profiles.items()]
+                raise ValueError(tr('unknown-action'))
+        rows = [dict(p, id=i, state=active.get(unit(i), 'off')) for i, p in profiles.items()]
+        for row in rows:
+            if row['state'] == 'activating':
+                attach_prompt(row)
+        return rows
 
 
 if __name__ == '__main__':
@@ -222,10 +262,10 @@ if __name__ == '__main__':
         try:
             connect(p, Path(os.environ['RUNTIME_DIRECTORY']))
         except (OSError, sp.SubprocessError):
-            notify('Ошибка запуска SSH', p)
+            notify(tr('launch-error'), p)
             raise
         sys.exit(0)
     try:
         print(json.dumps({'rows': manage(Path(sys.argv[1]), *sys.argv[2:])}, ensure_ascii=False))
     except (ValueError, KeyError, TypeError, OSError, sp.SubprocessError) as e:
-        print(json.dumps({'error': str(e) if isinstance(e, ValueError) else 'Не удалось выполнить операцию. Проверь профили и systemd --user.'}, ensure_ascii=False))
+        print(json.dumps({'error': str(e) if isinstance(e, ValueError) else tr('operation-error')}, ensure_ascii=False))
