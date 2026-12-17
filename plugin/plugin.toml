@@ -1,0 +1,19 @@
+id = "local/ssh-tunnels"
+name = "SSH-туннели"
+version = "1.0.0"
+plugin_api = 32
+author = "local"
+license = "MIT"
+icon = "terminal-2"
+description = "Локальные пробросы портов OpenSSH. Только ручное подключение."
+dependencies = ["ssh", "python3", "systemd-run", "systemctl", "zenity", "notify-send"]
+
+[[shortcut]]
+id = "ssh"
+entry = "shortcut.luau"
+
+[[panel]]
+id = "panel"
+entry = "panel.luau"
+width = 480
+height = 438

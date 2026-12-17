@@ -1,0 +1,14 @@
+#!/bin/sh
+# OpenSSH reads only stdout. No password in argv, settings or shell variables.
+[ ! -e "$TUNNEL_CANCEL" ] || exit 1
+case "$1" in
+    *'yes/no'*)
+        if /usr/bin/zenity --question --no-markup --title='SSH · Проверка сервера' --text="$1"; then
+            printf 'yes\n'
+            exit 0
+        fi ;;
+    *)
+        /usr/bin/zenity --password --title="SSH · $1" && exit 0 ;;
+esac
+: > "$TUNNEL_CANCEL"
+exit 1
