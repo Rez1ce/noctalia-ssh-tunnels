@@ -2,7 +2,7 @@
 
 Open local TCP forwards from **Control Center → Home**. Save a host once, then connect when you need it. Saving a profile, logging in, and losing a connection never trigger a new SSH connection.
 
-The panel is in **Russian**. [Инструкция на русском](#по-русски) · [MIT](LICENSE)
+The panel is in **Russian**. [Инструкция на русском](#russian) · [MIT](LICENSE)
 
 ## Install
 
